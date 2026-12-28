@@ -23,6 +23,12 @@ jobs:
       - name: Print Swift version
         run: swift --version
 
+      - name: Lint Swift code
+        run: |
+          command -v swiftlint >/dev/null 2>&1 || brew install swiftlint
+          swiftlint version
+          swiftlint lint --strict
+
       - name: Run unit tests
         run: swift test
 

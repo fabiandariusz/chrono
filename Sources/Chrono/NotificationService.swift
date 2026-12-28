@@ -11,9 +11,13 @@ final class NotificationService {
     private(set) var authorizationStatusLabel: String
 
     @ObservationIgnored
+    // UNUserNotificationCenter holds a weak reference to its delegate, so this owner must retain it.
+    // swiftlint:disable:next weak_delegate
     private let presentationDelegate = NotificationPresentationDelegate()
 
     @ObservationIgnored
+    // Boolean flag whose name ends in "Delegate"; triggers SwiftLint's name-based rule.
+    // swiftlint:disable:next weak_delegate
     private var hasConfiguredDelegate = false
 
     @ObservationIgnored
