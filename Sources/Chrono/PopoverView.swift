@@ -9,7 +9,7 @@ struct PopoverView: View {
     }
 
     private var accentColor: Color {
-        Theme.accentColor(for: snapshot.phase)
+        appState.accentColor
     }
 
     private var selectedTabBinding: Binding<PopoverTab> {
@@ -44,7 +44,7 @@ struct PopoverView: View {
                 case .timer:
                     TimerTabView(appState: appState)
                 case .history:
-                    HistoryTabView()
+                    HistoryTabView(appState: appState)
                 case .settings:
                     SettingsTabView(appState: appState)
                 }
@@ -57,7 +57,7 @@ struct PopoverView: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
         }
-        .frame(width: 320, height: 440)
+        .frame(width: 330, height: 490)
         .background(.ultraThinMaterial)
     }
 

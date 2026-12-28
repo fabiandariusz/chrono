@@ -1,25 +1,16 @@
 import SwiftUI
 
 struct HistoryTabView: View {
+    let appState: AppState
+
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "chart.bar.xaxis")
-                .font(.system(size: 32, weight: .light))
-                .foregroundStyle(.secondary)
-
-            Text("Session History")
-                .font(.system(.headline, design: .rounded))
-                .foregroundStyle(.primary)
-
-            Text("Daily goals, streaks, 7-day charts, and recent sessions are coming in the next update.")
-                .font(.system(.caption, design: .rounded))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 220)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Session History. Daily goals, streaks, 7-day charts, and recent sessions are coming in the next update.")
+        HistoryContentView(
+            sessions: appState.sessions,
+            dailyGoalPomodoros: appState.settings.dailyGoalPomodoros,
+            accentColor: appState.accentColor,
+            onUpdateDailyGoal: { goal in
+                appState.updateDailyGoal(goal)
+            }
+        )
     }
 }

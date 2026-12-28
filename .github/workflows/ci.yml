@@ -16,7 +16,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Print Swift version
         run: swift --version
@@ -31,7 +31,7 @@ jobs:
         run: ditto -c -k --sequesterRsrc --keepParent dist/Chrono.app dist/Chrono.app.zip
 
       - name: Upload Chrono.app artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Chrono-macOS-App
           path: dist/Chrono.app.zip

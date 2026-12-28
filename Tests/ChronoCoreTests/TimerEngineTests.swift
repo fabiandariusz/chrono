@@ -184,6 +184,14 @@ final class TimerEngineTests: XCTestCase {
     func testStopResetsCurrentPhaseToIdleWithoutChangingPhase() {
         let clock = TestClock()
         let engine = TimerEngine(focusDurationSeconds: 1500, now: { clock.currentDate })
+        var stoppedRecords: [(phase: TimerPhase, elapsed: Int, planned: Int)] = []
+        engine.onPhaseStopped = { phase, elapsed, planned in
+            stoppedRecords.append((phase, elapsed, planned))
+        }
+
+        // Stopping from idle must not fire onPhaseStopped.
+        engine.stop()
+        XCTAssertTrue(stoppedRecords.isEmpty)
 
         engine.start()
         clock.advance(by: 300)
@@ -198,10 +206,16 @@ final class TimerEngineTests: XCTestCase {
         XCTAssertEqual(stoppedFromRunning.progress, 0.0)
         XCTAssertEqual(stoppedFromRunning.formattedTime, "25:00")
         XCTAssertNil(stoppedFromRunning.menuBarText)
+        XCTAssertEqual(stoppedRecords.count, 1)
+        XCTAssertEqual(stoppedRecords[0].phase, .focus)
+        XCTAssertEqual(stoppedRecords[0].elapsed, 300)
+        XCTAssertEqual(stoppedRecords[0].planned, 1500)
 
         engine.start()
         clock.advance(by: 60)
+        engine.extend(bySeconds: 300)
         engine.pause()
+        clock.advance(by: 600)
         engine.stop()
         let stoppedFromPaused = engine.snapshot()
         XCTAssertEqual(stoppedFromPaused.phase, .focus)
@@ -209,6 +223,14 @@ final class TimerEngineTests: XCTestCase {
         XCTAssertEqual(stoppedFromPaused.remainingSeconds, 1500)
         XCTAssertEqual(stoppedFromPaused.progress, 0.0)
         XCTAssertNil(stoppedFromPaused.menuBarText)
+        XCTAssertEqual(stoppedRecords.count, 2)
+        XCTAssertEqual(stoppedRecords[1].phase, .focus)
+        XCTAssertEqual(stoppedRecords[1].elapsed, 60)
+        XCTAssertEqual(stoppedRecords[1].planned, 1800)
+
+        // Repeated stop while idle must not fire again.
+        engine.stop()
+        XCTAssertEqual(stoppedRecords.count, 2)
     }
 
     func testCompletionFiresCallbackExactlyOnce() {

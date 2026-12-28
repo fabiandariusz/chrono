@@ -43,6 +43,55 @@ struct SettingsTabView: View {
         )
     }
 
+    private var mascotBinding: Binding<MascotType> {
+        Binding(
+            get: { appState.settings.mascot },
+            set: { newValue in appState.updateSettings { $0.mascot = newValue } }
+        )
+    }
+
+    private var accentModeBinding: Binding<AccentMode> {
+        Binding(
+            get: { appState.settings.accentMode },
+            set: { newValue in appState.updateSettings { $0.accentMode = newValue } }
+        )
+    }
+
+    private var tickSoundBinding: Binding<TickSound> {
+        Binding(
+            get: { appState.settings.tickSound },
+            set: { newValue in appState.updateSettings { $0.tickSound = newValue } }
+        )
+    }
+
+    private var tickVolumeBinding: Binding<Double> {
+        Binding(
+            get: { appState.settings.tickVolume },
+            set: { newValue in appState.updateSettings { $0.tickVolume = newValue } }
+        )
+    }
+
+    private var tickDuringBreaksBinding: Binding<Bool> {
+        Binding(
+            get: { appState.settings.tickDuringBreaks },
+            set: { newValue in appState.updateSettings { $0.tickDuringBreaks = newValue } }
+        )
+    }
+
+    private var completionChimeBinding: Binding<ChimeSound> {
+        Binding(
+            get: { appState.settings.completionChime },
+            set: { newValue in appState.updateSettings { $0.completionChime = newValue } }
+        )
+    }
+
+    private var chimeVolumeBinding: Binding<Double> {
+        Binding(
+            get: { appState.settings.chimeVolume },
+            set: { newValue in appState.updateSettings { $0.chimeVolume = newValue } }
+        )
+    }
+
     private var autoStartBreaksBinding: Binding<Bool> {
         Binding(
             get: { appState.settings.autoStartBreaks },
@@ -61,6 +110,20 @@ struct SettingsTabView: View {
         Binding(
             get: { appState.settings.showMenuBarCountdown },
             set: { newValue in appState.updateSettings { $0.showMenuBarCountdown = newValue } }
+        )
+    }
+
+    private var globalHotkeyEnabledBinding: Binding<Bool> {
+        Binding(
+            get: { appState.settings.globalHotkeyEnabled },
+            set: { newValue in appState.updateSettings { $0.globalHotkeyEnabled = newValue } }
+        )
+    }
+
+    private var globalHotkeyShortcutBinding: Binding<HotkeyShortcut> {
+        Binding(
+            get: { appState.settings.globalHotkey },
+            set: { newValue in appState.updateSettings { $0.globalHotkey = newValue } }
         )
     }
 
@@ -131,6 +194,21 @@ struct SettingsTabView: View {
                     )
                 }
 
+                MascotSettingsSection(
+                    mascot: mascotBinding,
+                    accentMode: accentModeBinding
+                )
+
+                AudioSettingsSection(
+                    tickSound: tickSoundBinding,
+                    tickVolume: tickVolumeBinding,
+                    tickDuringBreaks: tickDuringBreaksBinding,
+                    completionChime: completionChimeBinding,
+                    chimeVolume: chimeVolumeBinding,
+                    onPreviewTick: { appState.previewTick() },
+                    onPreviewChime: { appState.previewChime() }
+                )
+
                 settingsSection("Behavior") {
                     toggleRow("Auto-start breaks", isOn: autoStartBreaksBinding)
                     Divider()
@@ -138,6 +216,15 @@ struct SettingsTabView: View {
                     Divider()
                     toggleRow("Show countdown in menu bar", isOn: showMenuBarCountdownBinding)
                 }
+
+                SystemSettingsSection(
+                    launchAtLogin: appState.launchAtLoginService,
+                    hotkeyEnabled: globalHotkeyEnabledBinding,
+                    hotkeyShortcut: globalHotkeyShortcutBinding,
+                    hotkeyError: appState.hotkeyError,
+                    notificationStatus: appState.notificationService.authorizationStatusLabel,
+                    onRequestNotifications: { appState.requestNotificationPermission() }
+                )
 
                 Text("Duration changes apply immediately when idle, or on the next phase.")
                     .font(.system(.caption2, design: .rounded))
