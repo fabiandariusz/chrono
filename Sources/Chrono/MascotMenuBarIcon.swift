@@ -56,7 +56,7 @@ enum MascotMenuBarIcon {
                     drawTomatoSilhouette(in: context)
                 }
 
-                context.flushGraphicsState()
+                context.flushGraphics()
             }
             NSGraphicsContext.restoreGraphicsState()
 

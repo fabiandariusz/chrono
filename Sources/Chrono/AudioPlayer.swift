@@ -118,9 +118,9 @@ final class AudioPlayer {
 
             previewTickTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(420))
-                guard !Task.isCancelled, let self, self.previewTickToken == token else { return }
-                if self.ensureEngineRunning() {
-                    self.scheduleTick(buffer: tockBuffer, volume: clampedVolume)
+                guard !Task.isCancelled, self?.previewTickToken == token else { return }
+                if let strongSelf = self, strongSelf.ensureEngineRunning() {
+                    strongSelf.scheduleTick(buffer: tockBuffer, volume: clampedVolume)
                 }
 
                 try? await Task.sleep(for: tailDelay)
