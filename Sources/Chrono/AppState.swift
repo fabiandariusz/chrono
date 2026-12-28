@@ -1,12 +1,35 @@
 import AppKit
 import ChronoCore
+import Foundation
 import Observation
+
+enum PopoverTab: String, CaseIterable, Identifiable {
+    case timer
+    case history
+    case settings
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .timer:
+            return "Timer"
+        case .history:
+            return "History"
+        case .settings:
+            return "Settings"
+        }
+    }
+}
 
 @MainActor
 @Observable
 final class AppState {
     private let engine: TimerEngine
+    private let settingsURL: URL
+    private(set) var settings: AppSettings
     private(set) var snapshot: TimerSnapshot
+    var selectedTab: PopoverTab = .timer
 
     @ObservationIgnored
     private var tickerTask: Task<Void, Never>?
@@ -14,14 +37,30 @@ final class AppState {
     @ObservationIgnored
     private var tickerToken: UInt64 = 0
 
+    var menuBarText: String? {
+        snapshot.menuBarDisplayText(showCountdown: settings.showMenuBarCountdown)
+    }
+
     init() {
-        let engine = TimerEngine()
+        let settingsURL = JSONPersistence.defaultSupportDirectory()
+            .appendingPathComponent("settings.json")
+        var loadedSettings = JSONPersistence.load(
+            AppSettings.self,
+            from: settingsURL,
+            default: AppSettings()
+        )
+        loadedSettings.clamp()
+        let engine = TimerEngine(settings: loadedSettings)
+
+        self.settingsURL = settingsURL
+        self.settings = loadedSettings
         self.engine = engine
         self.snapshot = engine.snapshot()
-        engine.onPhaseComplete = { [weak self] _ in
+
+        engine.onPhaseTransition = { [weak self] _, _, _, _, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.handlePhaseComplete()
+                self.handlePhaseTransition()
             }
         }
     }
@@ -29,13 +68,7 @@ final class AppState {
     func start() {
         engine.start()
         snapshot = engine.snapshot()
-        if snapshot.state == .running {
-            if tickerTask == nil {
-                startTicker()
-            }
-        } else {
-            stopTicker()
-        }
+        syncTickerWithState()
     }
 
     func pause() {
@@ -47,25 +80,13 @@ final class AppState {
     func resume() {
         engine.resume()
         snapshot = engine.snapshot()
-        if snapshot.state == .running {
-            if tickerTask == nil {
-                startTicker()
-            }
-        } else {
-            stopTicker()
-        }
+        syncTickerWithState()
     }
 
     func toggleStartPause() {
         engine.toggleStartPause()
         snapshot = engine.snapshot()
-        if snapshot.state == .running {
-            if tickerTask == nil {
-                startTicker()
-            }
-        } else {
-            stopTicker()
-        }
+        syncTickerWithState()
     }
 
     func stop() {
@@ -74,14 +95,54 @@ final class AppState {
         snapshot = engine.snapshot()
     }
 
+    func extendFiveMinutes() {
+        engine.extend(bySeconds: 300)
+        snapshot = engine.snapshot()
+    }
+
+    func skipPhase() {
+        engine.skipPhase()
+        snapshot = engine.snapshot()
+        syncTickerWithState()
+    }
+
+    func applyPreset(_ preset: TimerPreset) {
+        updateSettings { $0.applyPreset(preset) }
+    }
+
+    func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        var updated = settings
+        mutate(&updated)
+        updated.clamp()
+        settings = updated
+        engine.applySettings(updated)
+        snapshot = engine.snapshot()
+        syncTickerWithState()
+        do {
+            try JSONPersistence.save(updated, to: settingsURL)
+        } catch {
+            print("Chrono: failed to save settings: \(error)")
+        }
+    }
+
     func quit() {
         stopTicker()
         NSApplication.shared.terminate(nil)
     }
 
-    private func handlePhaseComplete() {
-        stopTicker()
+    private func handlePhaseTransition() {
         snapshot = engine.snapshot()
+        syncTickerWithState()
+    }
+
+    private func syncTickerWithState() {
+        if snapshot.state == .running {
+            if tickerTask == nil {
+                startTicker()
+            }
+        } else {
+            stopTicker()
+        }
     }
 
     private func startTicker() {
