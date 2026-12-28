@@ -13,6 +13,14 @@ private final class TestClock {
     }
 }
 
+private struct TransitionRecord: Equatable {
+    let from: TimerPhase
+    let to: TimerPhase
+    let completed: Bool
+    let elapsedSeconds: Int
+    let plannedSeconds: Int
+}
+
 final class TimerEngineTests: XCTestCase {
     func testInitialIdleStateAndDurationClamping() {
         let clock = TestClock()
@@ -21,6 +29,8 @@ final class TimerEngineTests: XCTestCase {
         XCTAssertEqual(engine.phase, .focus)
         XCTAssertEqual(engine.state, .idle)
         XCTAssertEqual(engine.totalSeconds, 25 * 60)
+        XCTAssertEqual(engine.completedInCycle, 0)
+        XCTAssertEqual(engine.sessionsPerLongBreak, 4)
 
         let snapshot = engine.snapshot()
         XCTAssertEqual(snapshot.phase, .focus)
@@ -30,6 +40,8 @@ final class TimerEngineTests: XCTestCase {
         XCTAssertEqual(snapshot.progress, 0.0)
         XCTAssertEqual(snapshot.formattedTime, "25:00")
         XCTAssertNil(snapshot.menuBarText)
+        XCTAssertEqual(snapshot.completedInCycle, 0)
+        XCTAssertEqual(snapshot.sessionsPerLongBreak, 4)
 
         let zeroEngine = TimerEngine(focusDurationSeconds: 0, now: { clock.currentDate })
         XCTAssertEqual(zeroEngine.totalSeconds, 1)
@@ -129,17 +141,19 @@ final class TimerEngineTests: XCTestCase {
 
         engine.tick()
         XCTAssertTrue(didComplete)
+        XCTAssertEqual(engine.phase, .shortBreak)
         XCTAssertEqual(engine.state, .idle)
 
         // Calling start() while paused resumes from paused remaining time.
-        engine.start()
+        let resumeEngine = TimerEngine(focusDurationSeconds: 100, now: { clock.currentDate })
+        resumeEngine.start()
         clock.advance(by: 40)
-        engine.pause()
-        XCTAssertEqual(engine.remainingSeconds(), 60)
+        resumeEngine.pause()
+        XCTAssertEqual(resumeEngine.remainingSeconds(), 60)
         clock.advance(by: 300)
-        engine.start()
-        XCTAssertEqual(engine.state, .running)
-        XCTAssertEqual(engine.remainingSeconds(), 60)
+        resumeEngine.start()
+        XCTAssertEqual(resumeEngine.state, .running)
+        XCTAssertEqual(resumeEngine.remainingSeconds(), 60)
     }
 
     func testToggleStartPauseTransitions() {
@@ -167,7 +181,7 @@ final class TimerEngineTests: XCTestCase {
         XCTAssertEqual(engine.remainingSeconds(), 1485)
     }
 
-    func testStopResetsToIdleAndClearsMenuBarText() {
+    func testStopResetsCurrentPhaseToIdleWithoutChangingPhase() {
         let clock = TestClock()
         let engine = TimerEngine(focusDurationSeconds: 1500, now: { clock.currentDate })
 
@@ -178,6 +192,7 @@ final class TimerEngineTests: XCTestCase {
 
         engine.stop()
         let stoppedFromRunning = engine.snapshot()
+        XCTAssertEqual(stoppedFromRunning.phase, .focus)
         XCTAssertEqual(stoppedFromRunning.state, .idle)
         XCTAssertEqual(stoppedFromRunning.remainingSeconds, 1500)
         XCTAssertEqual(stoppedFromRunning.progress, 0.0)
@@ -189,6 +204,7 @@ final class TimerEngineTests: XCTestCase {
         engine.pause()
         engine.stop()
         let stoppedFromPaused = engine.snapshot()
+        XCTAssertEqual(stoppedFromPaused.phase, .focus)
         XCTAssertEqual(stoppedFromPaused.state, .idle)
         XCTAssertEqual(stoppedFromPaused.remainingSeconds, 1500)
         XCTAssertEqual(stoppedFromPaused.progress, 0.0)
@@ -216,9 +232,13 @@ final class TimerEngineTests: XCTestCase {
         clock.advance(by: 0.1)
         engine.tick()
         XCTAssertEqual(completedPhases, [.focus])
+        XCTAssertEqual(engine.phase, .shortBreak)
         XCTAssertEqual(engine.state, .idle)
-        XCTAssertEqual(engine.remainingSeconds(), 10)
+        XCTAssertEqual(engine.totalSeconds, 5 * 60)
+        XCTAssertEqual(engine.remainingSeconds(), 5 * 60)
+        XCTAssertEqual(engine.completedInCycle, 1)
         XCTAssertNil(engine.snapshot().menuBarText)
+        XCTAssertEqual(snapshotDuringCallback?.phase, .shortBreak)
         XCTAssertEqual(snapshotDuringCallback?.state, .idle)
         XCTAssertNil(snapshotDuringCallback?.menuBarText)
 
@@ -228,6 +248,312 @@ final class TimerEngineTests: XCTestCase {
         engine.tick()
         engine.tick()
         XCTAssertEqual(completedPhases, [.focus])
+    }
+
+    func testFullCycleProgressionAndResetAfterLongBreak() {
+        let clock = TestClock()
+        let settings = AppSettings(
+            focusMinutes: 1,
+            shortBreakMinutes: 1,
+            longBreakMinutes: 2,
+            sessionsPerLongBreak: 4
+        )
+        let engine = TimerEngine(settings: settings, now: { clock.currentDate })
+        var transitions: [TransitionRecord] = []
+        engine.onPhaseTransition = { from, to, completed, elapsed, planned in
+            transitions.append(
+                TransitionRecord(
+                    from: from,
+                    to: to,
+                    completed: completed,
+                    elapsedSeconds: elapsed,
+                    plannedSeconds: planned
+                )
+            )
+        }
+
+        for session in 1...3 {
+            XCTAssertEqual(engine.phase, .focus)
+            engine.start()
+            clock.advance(by: 60)
+            engine.tick()
+
+            XCTAssertEqual(engine.phase, .shortBreak)
+            XCTAssertEqual(engine.state, .idle)
+            XCTAssertEqual(engine.completedInCycle, session)
+            XCTAssertEqual(engine.totalSeconds, 60)
+
+            engine.start()
+            clock.advance(by: 60)
+            engine.tick()
+
+            XCTAssertEqual(engine.phase, .focus)
+            XCTAssertEqual(engine.state, .idle)
+            XCTAssertEqual(engine.completedInCycle, session)
+        }
+
+        // 4th completed focus transitions to long break while keeping all 4 cycle dots filled.
+        engine.start()
+        clock.advance(by: 60)
+        engine.tick()
+        XCTAssertEqual(engine.phase, .longBreak)
+        XCTAssertEqual(engine.completedInCycle, 4)
+        XCTAssertEqual(engine.sessionsPerLongBreak, 4)
+        XCTAssertEqual(engine.totalSeconds, 120)
+
+        // Completing long break resets cycle counter to 0 and returns to focus.
+        engine.start()
+        clock.advance(by: 120)
+        engine.tick()
+        XCTAssertEqual(engine.phase, .focus)
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertEqual(engine.completedInCycle, 0)
+        XCTAssertEqual(engine.totalSeconds, 60)
+
+        XCTAssertEqual(transitions.count, 8)
+        XCTAssertEqual(
+            transitions[6],
+            TransitionRecord(from: .focus, to: .longBreak, completed: true, elapsedSeconds: 60, plannedSeconds: 60)
+        )
+        XCTAssertEqual(
+            transitions[7],
+            TransitionRecord(from: .longBreak, to: .focus, completed: true, elapsedSeconds: 120, plannedSeconds: 120)
+        )
+    }
+
+    func testExtendInRunningAndPausedStatesAndNoOpsWhenIdle() {
+        let clock = TestClock()
+        let engine = TimerEngine(focusDurationSeconds: 1500, now: { clock.currentDate })
+        var recordedTransition: TransitionRecord?
+        engine.onPhaseTransition = { from, to, completed, elapsed, planned in
+            recordedTransition = TransitionRecord(
+                from: from,
+                to: to,
+                completed: completed,
+                elapsedSeconds: elapsed,
+                plannedSeconds: planned
+            )
+        }
+
+        // Extending while idle is a no-op.
+        engine.extend()
+        XCTAssertEqual(engine.totalSeconds, 1500)
+        XCTAssertEqual(engine.remainingSeconds(), 1500)
+
+        engine.start()
+        clock.advance(by: 100)
+        engine.extend()
+        XCTAssertEqual(engine.totalSeconds, 1800)
+        XCTAssertEqual(engine.remainingSeconds(), 1700)
+
+        // Non-positive extensions are ignored.
+        engine.extend(bySeconds: 0)
+        engine.extend(bySeconds: -60)
+        XCTAssertEqual(engine.totalSeconds, 1800)
+        XCTAssertEqual(engine.remainingSeconds(), 1700)
+
+        engine.pause()
+        engine.extend(bySeconds: 300)
+        XCTAssertEqual(engine.totalSeconds, 2100)
+        XCTAssertEqual(engine.remainingSeconds(), 2000)
+
+        clock.advance(by: 500)
+        XCTAssertEqual(engine.remainingSeconds(), 2000)
+
+        engine.resume()
+        clock.advance(by: 2000)
+        engine.tick()
+        XCTAssertEqual(
+            recordedTransition,
+            TransitionRecord(from: .focus, to: .shortBreak, completed: true, elapsedSeconds: 2100, plannedSeconds: 2100)
+        )
+
+        // Stop after extending resets totalSeconds back to configured phase duration.
+        engine.start()
+        engine.extend()
+        XCTAssertEqual(engine.totalSeconds, 600)
+        engine.stop()
+        XCTAssertEqual(engine.phase, .shortBreak)
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertEqual(engine.totalSeconds, 300)
+    }
+
+    func testSkipPhaseDoesNotIncrementCycleAndReportsElapsed() {
+        let clock = TestClock()
+        let engine = TimerEngine(settings: AppSettings(focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, sessionsPerLongBreak: 1), now: { clock.currentDate })
+        var transitions: [TransitionRecord] = []
+        var completedCount = 0
+
+        engine.onPhaseComplete = { _ in completedCount += 1 }
+        engine.onPhaseTransition = { from, to, completed, elapsed, planned in
+            transitions.append(
+                TransitionRecord(
+                    from: from,
+                    to: to,
+                    completed: completed,
+                    elapsedSeconds: elapsed,
+                    plannedSeconds: planned
+                )
+            )
+        }
+
+        engine.start()
+        clock.advance(by: 65)
+        engine.skipPhase()
+        XCTAssertEqual(completedCount, 0)
+        XCTAssertEqual(engine.phase, .shortBreak)
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertEqual(engine.completedInCycle, 0)
+        XCTAssertEqual(engine.totalSeconds, 300)
+
+        engine.skipPhase()
+        XCTAssertEqual(engine.phase, .focus)
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertEqual(engine.completedInCycle, 0)
+
+        // Complete 1 focus session with sessionsPerLongBreak == 1 -> enters longBreak.
+        engine.start()
+        clock.advance(by: 1500)
+        engine.tick()
+        XCTAssertEqual(completedCount, 1)
+        XCTAssertEqual(engine.phase, .longBreak)
+        XCTAssertEqual(engine.completedInCycle, 1)
+
+        // Skipping longBreak resets cycle counter to 0 and returns to focus.
+        engine.skipPhase()
+        XCTAssertEqual(engine.phase, .focus)
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertEqual(engine.completedInCycle, 0)
+
+        XCTAssertEqual(
+            transitions[0],
+            TransitionRecord(from: .focus, to: .shortBreak, completed: false, elapsedSeconds: 65, plannedSeconds: 1500)
+        )
+        XCTAssertEqual(
+            transitions[1],
+            TransitionRecord(from: .shortBreak, to: .focus, completed: false, elapsedSeconds: 0, plannedSeconds: 300)
+        )
+        XCTAssertEqual(
+            transitions[3],
+            TransitionRecord(from: .longBreak, to: .focus, completed: false, elapsedSeconds: 0, plannedSeconds: 900)
+        )
+    }
+
+    func testAutoStartBreaksAndFocusBehavior() {
+        let clock = TestClock()
+
+        // Default off: neither break nor focus auto-starts.
+        let manualEngine = TimerEngine(
+            settings: AppSettings(focusMinutes: 1, shortBreakMinutes: 1, longBreakMinutes: 1),
+            now: { clock.currentDate }
+        )
+        manualEngine.start()
+        clock.advance(by: 60)
+        manualEngine.tick()
+        XCTAssertEqual(manualEngine.phase, .shortBreak)
+        XCTAssertEqual(manualEngine.state, .idle)
+
+        // autoStartBreaks only: focus -> running break, break -> idle focus.
+        let autoBreakEngine = TimerEngine(
+            settings: AppSettings(focusMinutes: 1, shortBreakMinutes: 1, longBreakMinutes: 1, autoStartBreaks: true, autoStartFocus: false),
+            now: { clock.currentDate }
+        )
+        autoBreakEngine.start()
+        clock.advance(by: 60)
+        autoBreakEngine.tick()
+        XCTAssertEqual(autoBreakEngine.phase, .shortBreak)
+        XCTAssertEqual(autoBreakEngine.state, .running)
+        XCTAssertEqual(autoBreakEngine.remainingSeconds(), 60)
+
+        clock.advance(by: 60)
+        autoBreakEngine.tick()
+        XCTAssertEqual(autoBreakEngine.phase, .focus)
+        XCTAssertEqual(autoBreakEngine.state, .idle)
+
+        // autoStartFocus only: focus -> idle break, break -> running focus.
+        let autoFocusEngine = TimerEngine(
+            settings: AppSettings(focusMinutes: 1, shortBreakMinutes: 1, longBreakMinutes: 1, autoStartBreaks: false, autoStartFocus: true),
+            now: { clock.currentDate }
+        )
+        autoFocusEngine.start()
+        clock.advance(by: 60)
+        autoFocusEngine.tick()
+        XCTAssertEqual(autoFocusEngine.phase, .shortBreak)
+        XCTAssertEqual(autoFocusEngine.state, .idle)
+
+        autoFocusEngine.start()
+        clock.advance(by: 60)
+        autoFocusEngine.tick()
+        XCTAssertEqual(autoFocusEngine.phase, .focus)
+        XCTAssertEqual(autoFocusEngine.state, .running)
+        XCTAssertEqual(autoFocusEngine.remainingSeconds(), 60)
+    }
+
+    func testApplySettingsUpdatesIdleImmediatelyAndDefersRunningDuration() {
+        let clock = TestClock()
+        var settings = AppSettings()
+        let engine = TimerEngine(settings: settings, now: { clock.currentDate })
+
+        settings.applyPreset(.deepWork)
+        settings.sessionsPerLongBreak = 3
+        engine.applySettings(settings)
+        XCTAssertEqual(engine.totalSeconds, 50 * 60)
+        XCTAssertEqual(engine.remainingSeconds(), 50 * 60)
+        XCTAssertEqual(engine.sessionsPerLongBreak, 3)
+
+        engine.start()
+        clock.advance(by: 60)
+
+        settings.applyPreset(.ultradian)
+        settings.sessionsPerLongBreak = 2
+        engine.applySettings(settings)
+        XCTAssertEqual(engine.state, .running)
+        XCTAssertEqual(engine.totalSeconds, 50 * 60)
+        XCTAssertEqual(engine.remainingSeconds(), 49 * 60)
+        XCTAssertEqual(engine.sessionsPerLongBreak, 2)
+
+        engine.stop()
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertEqual(engine.totalSeconds, 90 * 60)
+        XCTAssertEqual(engine.remainingSeconds(), 90 * 60)
+    }
+
+    func testMenuBarDisplayTextRespectsShowCountdown() {
+        let idleSnapshot = TimerSnapshot(
+            phase: .focus,
+            state: .idle,
+            totalSeconds: 1500,
+            remainingSeconds: 1500,
+            progress: 0.0,
+            formattedTime: "25:00",
+            menuBarText: nil
+        )
+        XCTAssertNil(idleSnapshot.menuBarDisplayText(showCountdown: true))
+        XCTAssertNil(idleSnapshot.menuBarDisplayText(showCountdown: false))
+
+        let runningSnapshot = TimerSnapshot(
+            phase: .focus,
+            state: .running,
+            totalSeconds: 1500,
+            remainingSeconds: 1499,
+            progress: 1.0 / 1500.0,
+            formattedTime: "24:59",
+            menuBarText: "24:59"
+        )
+        XCTAssertEqual(runningSnapshot.menuBarDisplayText(showCountdown: true), "24:59")
+        XCTAssertNil(runningSnapshot.menuBarDisplayText(showCountdown: false))
+
+        let pausedSnapshot = TimerSnapshot(
+            phase: .shortBreak,
+            state: .paused,
+            totalSeconds: 300,
+            remainingSeconds: 120,
+            progress: 0.6,
+            formattedTime: "02:00",
+            menuBarText: "02:00"
+        )
+        XCTAssertEqual(pausedSnapshot.menuBarDisplayText(showCountdown: true), "02:00")
+        XCTAssertNil(pausedSnapshot.menuBarDisplayText(showCountdown: false))
     }
 
     func testProgressClampingAndFormatMMSSEdgeCases() {

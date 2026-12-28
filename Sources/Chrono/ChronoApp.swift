@@ -19,7 +19,7 @@ struct ChronoApp: App {
         HStack(spacing: 4) {
             Image(systemName: "timer")
                 .renderingMode(.template)
-            if let text = appState.snapshot.menuBarText {
+            if let text = appState.menuBarText {
                 Text(text)
                     .font(.system(.body, design: .rounded).monospacedDigit())
             }

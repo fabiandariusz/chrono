@@ -29,6 +29,8 @@ public struct TimerSnapshot: Sendable, Equatable {
     public let progress: Double
     public let formattedTime: String
     public let menuBarText: String?
+    public let completedInCycle: Int
+    public let sessionsPerLongBreak: Int
 
     public init(
         phase: TimerPhase,
@@ -37,7 +39,9 @@ public struct TimerSnapshot: Sendable, Equatable {
         remainingSeconds: Int,
         progress: Double,
         formattedTime: String,
-        menuBarText: String?
+        menuBarText: String?,
+        completedInCycle: Int = 0,
+        sessionsPerLongBreak: Int = 4
     ) {
         self.phase = phase
         self.state = state
@@ -50,5 +54,12 @@ public struct TimerSnapshot: Sendable, Equatable {
         }
         self.formattedTime = formattedTime
         self.menuBarText = menuBarText
+        self.completedInCycle = completedInCycle
+        self.sessionsPerLongBreak = sessionsPerLongBreak
+    }
+
+    public func menuBarDisplayText(showCountdown: Bool) -> String? {
+        guard showCountdown else { return nil }
+        return menuBarText
     }
 }
