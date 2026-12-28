@@ -9,6 +9,7 @@ public final class TimerEngine {
 
     public var onPhaseComplete: ((TimerPhase) -> Void)?
     public var onPhaseTransition: ((_ from: TimerPhase, _ to: TimerPhase, _ completed: Bool, _ elapsedSeconds: Int, _ plannedSeconds: Int) -> Void)?
+    public var onPhaseStopped: ((_ phase: TimerPhase, _ elapsedSeconds: Int, _ plannedSeconds: Int) -> Void)?
 
     private let now: () -> Date
     private var endDate: Date?
@@ -93,10 +94,19 @@ public final class TimerEngine {
     }
 
     public func stop() {
+        let wasActive = (state == .running || state == .paused)
+        let stoppedPhase = phase
+        let planned = totalSeconds
+        let elapsed = wasActive ? max(0, planned - remainingSeconds(at: now())) : 0
+
         endDate = nil
         totalSeconds = durationSeconds(for: phase)
         pausedRemaining = TimeInterval(totalSeconds)
         state = .idle
+
+        if wasActive {
+            onPhaseStopped?(stoppedPhase, elapsed, planned)
+        }
     }
 
     public func extend(bySeconds seconds: Int = 300) {

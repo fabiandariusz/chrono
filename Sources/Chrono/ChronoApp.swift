@@ -17,8 +17,7 @@ struct ChronoApp: App {
 
     private var menuBarLabel: some View {
         HStack(spacing: 4) {
-            Image(systemName: "timer")
-                .renderingMode(.template)
+            Image(nsImage: MascotMenuBarIcon.image(for: appState.settings.mascot))
             if let text = appState.menuBarText {
                 Text(text)
                     .font(.system(.body, design: .rounded).monospacedDigit())

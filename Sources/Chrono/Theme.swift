@@ -16,4 +16,8 @@ enum Theme {
             return indigo
         }
     }
+
+    static func accentColor(for phase: TimerPhase, mode: AccentMode) -> Color {
+        MascotSettingsSection.accentColor(for: phase, mode: mode)
+    }
 }

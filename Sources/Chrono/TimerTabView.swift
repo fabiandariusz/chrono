@@ -15,10 +15,13 @@ struct TimerTabView: View {
     }
 
     private var accentColor: Color {
-        Theme.accentColor(for: snapshot.phase)
+        appState.accentColor
     }
 
     private var stateCaption: String {
+        if appState.isCelebrating {
+            return "Complete!"
+        }
         switch snapshot.state {
         case .idle:
             return "Ready"
@@ -57,7 +60,11 @@ struct TimerTabView: View {
 
     private var countdownAccessibilityValue: String {
         let percentComplete = Int((clampedProgress * 100).rounded())
-        return "\(snapshot.formattedTime) remaining, \(stateCaption), \(percentComplete) percent complete"
+        let mascotDescription = MascotState.accessibilityDescription(
+            mascot: appState.settings.mascot,
+            state: appState.mascotState
+        )
+        return "\(snapshot.formattedTime) remaining, \(stateCaption), \(percentComplete) percent complete, \(mascotDescription)"
     }
 
     var body: some View {
@@ -67,9 +74,9 @@ struct TimerTabView: View {
             progressRing
 
             cycleDots
-                .padding(.top, 12)
+                .padding(.top, 14)
 
-            Spacer(minLength: 14)
+            Spacer(minLength: 16)
 
             controls
                 .padding(.horizontal, 20)
@@ -93,10 +100,19 @@ struct TimerTabView: View {
                 .opacity(clampedProgress > 0 ? 1 : 0)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: clampedProgress)
 
-            VStack(spacing: 4) {
+            VStack(spacing: 2) {
+                MascotView(
+                    mascot: appState.settings.mascot,
+                    state: appState.mascotState,
+                    accentColor: accentColor,
+                    size: 78
+                )
+
                 Text(snapshot.formattedTime)
-                    .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 32, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .contentTransition(reduceMotion ? .identity : .numericText(countsDown: true))
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: snapshot.formattedTime)
 
@@ -105,7 +121,7 @@ struct TimerTabView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(width: 172, height: 172)
+        .frame(width: 196, height: 196)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(snapshot.phase.displayName) timer")
         .accessibilityValue(countdownAccessibilityValue)
