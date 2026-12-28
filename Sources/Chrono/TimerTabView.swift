@@ -67,21 +67,60 @@ struct TimerTabView: View {
         return "\(snapshot.formattedTime) remaining, \(stateCaption), \(percentComplete) percent complete, \(mascotDescription)"
     }
 
+    private var tasksExpandedBinding: Binding<Bool> {
+        Binding(
+            get: { appState.settings.tasksDrawerExpanded },
+            set: { appState.setTasksDrawerExpanded($0) }
+        )
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 12)
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 0) {
+                progressRing
+                    .padding(.top, 12)
 
-            progressRing
+                cycleDots
+                    .padding(.top, 10)
 
-            cycleDots
+                if let activeTask = appState.activeTask {
+                    activeTaskPill(activeTask)
+                        .padding(.top, 10)
+                        .padding(.horizontal, 20)
+                }
+
+                controls
+                    .padding(.top, 14)
+                    .padding(.horizontal, 20)
+
+                TasksDrawerView(
+                    tasks: appState.tasks,
+                    activeTaskID: appState.settings.activeTaskID,
+                    accentColor: accentColor,
+                    isExpanded: tasksExpandedBinding,
+                    onAddTask: { title, estimate in
+                        appState.addTask(title: title, estimatedPomodoros: estimate)
+                    },
+                    onSelectTask: { taskID in
+                        appState.selectTask(taskID)
+                    },
+                    onToggleComplete: { taskID in
+                        appState.toggleTaskComplete(taskID)
+                    },
+                    onEditTask: { id, title, estimate in
+                        appState.editTask(id: id, title: title, estimatedPomodoros: estimate)
+                    },
+                    onDeleteTask: { taskID in
+                        appState.deleteTask(taskID)
+                    },
+                    onClearCompleted: {
+                        appState.clearCompletedTasks()
+                    }
+                )
                 .padding(.top, 14)
-
-            Spacer(minLength: 16)
-
-            controls
-                .padding(.horizontal, 20)
-
-            Spacer(minLength: 14)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+            }
         }
     }
 
@@ -105,11 +144,11 @@ struct TimerTabView: View {
                     mascot: appState.settings.mascot,
                     state: appState.mascotState,
                     accentColor: accentColor,
-                    size: 78
+                    size: 76
                 )
 
                 Text(snapshot.formattedTime)
-                    .font(.system(size: 32, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 30, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -121,7 +160,7 @@ struct TimerTabView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(width: 196, height: 196)
+        .frame(width: 190, height: 190)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(snapshot.phase.displayName) timer")
         .accessibilityValue(countdownAccessibilityValue)
@@ -149,6 +188,47 @@ struct TimerTabView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Cycle progress")
         .accessibilityValue("\(filled) of \(total) focus sessions completed before long break")
+    }
+
+    private func activeTaskPill(_ task: TaskItem) -> some View {
+        let pillTint: Color = task.isOverrun
+            ? Theme.coral
+            : (task.isEstimateMet ? Theme.sage : accentColor)
+        let iconName = task.isEstimateMet ? "checkmark.circle.fill" : "scope"
+
+        return HStack(spacing: 6) {
+            Image(systemName: iconName)
+                .font(.system(.caption2, weight: .semibold))
+                .foregroundStyle(pillTint)
+
+            Text(task.title)
+                .font(.system(.caption, design: .rounded).weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            Text(task.progressText)
+                .font(.system(.caption2, design: .rounded).weight(.semibold).monospacedDigit())
+                .foregroundStyle(pillTint)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(pillTint.opacity(0.14), in: Capsule())
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.05), in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(pillTint.opacity(0.26), lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Active task: \(task.title)")
+        .accessibilityValue(
+            "\(task.completedPomodoros) of \(task.estimatedPomodoros) pomodoros completed"
+                + (task.isOverrun ? ", over estimate" : (task.isEstimateMet ? ", estimate met" : ""))
+        )
     }
 
     private var controls: some View {

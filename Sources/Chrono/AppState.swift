@@ -29,9 +29,11 @@ final class AppState {
     private let engine: TimerEngine
     private let settingsURL: URL
     private let sessionsURL: URL
+    private let tasksURL: URL
     private(set) var settings: AppSettings
     private(set) var snapshot: TimerSnapshot
     private(set) var sessions: [PomodoroSession]
+    private(set) var tasks: [TaskItem]
     private(set) var isCelebrating: Bool = false
     var selectedTab: PopoverTab = .timer
 
@@ -40,6 +42,9 @@ final class AppState {
 
     @ObservationIgnored
     private let sleepMonitor = SleepMonitor()
+
+    @ObservationIgnored
+    private var floatingWidgetController: FloatingWidgetController?
 
     let notificationService = NotificationService()
     let globalHotkeyService = GlobalHotkeyService()
@@ -57,6 +62,12 @@ final class AppState {
     @ObservationIgnored
     private var celebrationToken: UInt64 = 0
 
+    @ObservationIgnored
+    private var widgetOriginSaveTask: Task<Void, Never>?
+
+    @ObservationIgnored
+    private var widgetOriginSaveToken: UInt64 = 0
+
     var menuBarText: String? {
         snapshot.menuBarDisplayText(showCountdown: settings.showMenuBarCountdown)
     }
@@ -67,6 +78,11 @@ final class AppState {
 
     var mascotState: MascotState {
         MascotState.state(from: snapshot, isCelebrating: isCelebrating)
+    }
+
+    var activeTask: TaskItem? {
+        guard let activeTaskID = settings.activeTaskID else { return nil }
+        return tasks.first { $0.id == activeTaskID && !$0.isCompleted }
     }
 
     var hotkeyError: String? {
@@ -90,14 +106,39 @@ final class AppState {
             default: []
         )
 
+        let tasksURL = TaskManager.defaultTasksURL()
+        let loadedTasks = JSONPersistence.load(
+            [TaskItem].self,
+            from: tasksURL,
+            default: []
+        )
+
+        var didSanitizeActiveTask = false
+        if let activeTaskID = loadedSettings.activeTaskID,
+           !loadedTasks.contains(where: { $0.id == activeTaskID && !$0.isCompleted }) {
+            loadedSettings.activeTaskID = nil
+            didSanitizeActiveTask = true
+        }
+
         let engine = TimerEngine(settings: loadedSettings)
 
         self.settingsURL = settingsURL
         self.sessionsURL = sessionsURL
+        self.tasksURL = tasksURL
         self.settings = loadedSettings
         self.sessions = loadedSessions
+        self.tasks = loadedTasks
         self.engine = engine
         self.snapshot = engine.snapshot()
+
+        if didSanitizeActiveTask {
+            persistSettings()
+        }
+
+        self.floatingWidgetController = FloatingWidgetController(appState: self) { [weak self] origin in
+            guard let self else { return }
+            self.scheduleWidgetOriginSave(origin)
+        }
 
         engine.onPhaseTransition = { [weak self] from, to, completed, elapsedSeconds, plannedSeconds in
             MainActor.assumeIsolated {
@@ -210,6 +251,84 @@ final class AppState {
         updateSettings { $0.dailyGoalPomodoros = goal }
     }
 
+    func addTask(title: String, estimatedPomodoros: Int) {
+        var updated = tasks
+        guard TaskManager.addTask(
+            title: title,
+            estimatedPomodoros: estimatedPomodoros,
+            to: &updated
+        ) != nil else {
+            return
+        }
+        tasks = updated
+        persistTasks()
+    }
+
+    func selectTask(_ id: UUID?) {
+        if let id,
+           !tasks.contains(where: { $0.id == id && !$0.isCompleted }) {
+            return
+        }
+        guard settings.activeTaskID != id else { return }
+        settings.activeTaskID = id
+        persistSettings()
+    }
+
+    func toggleTaskComplete(_ id: UUID) {
+        var updatedTasks = tasks
+        var activeID = settings.activeTaskID
+        TaskManager.toggleCompleted(id: id, in: &updatedTasks, activeTaskID: &activeID)
+        tasks = updatedTasks
+        persistTasks()
+        if activeID != settings.activeTaskID {
+            settings.activeTaskID = activeID
+            persistSettings()
+        }
+    }
+
+    func editTask(id: UUID, title: String, estimatedPomodoros: Int) {
+        var updated = tasks
+        TaskManager.updateTask(
+            id: id,
+            title: title,
+            estimatedPomodoros: estimatedPomodoros,
+            in: &updated
+        )
+        guard updated != tasks else { return }
+        tasks = updated
+        persistTasks()
+    }
+
+    func deleteTask(_ id: UUID) {
+        var updatedTasks = tasks
+        var activeID = settings.activeTaskID
+        TaskManager.deleteTask(id: id, in: &updatedTasks, activeTaskID: &activeID)
+        tasks = updatedTasks
+        persistTasks()
+        if activeID != settings.activeTaskID {
+            settings.activeTaskID = activeID
+            persistSettings()
+        }
+    }
+
+    func clearCompletedTasks() {
+        var updated = tasks
+        TaskManager.clearCompleted(from: &updated)
+        guard updated != tasks else { return }
+        tasks = updated
+        persistTasks()
+    }
+
+    func setTasksDrawerExpanded(_ expanded: Bool) {
+        guard settings.tasksDrawerExpanded != expanded else { return }
+        settings.tasksDrawerExpanded = expanded
+        persistSettings()
+    }
+
+    func toggleFloatingWidget() {
+        floatingWidgetController?.toggle(savedOrigin: settings.floatingWidgetOrigin)
+    }
+
     func previewTick() {
         audioPlayer.previewTick(sound: settings.tickSound, volume: settings.tickVolume)
     }
@@ -243,16 +362,19 @@ final class AppState {
             )
         }
 
-        do {
-            try JSONPersistence.save(updated, to: settingsURL)
-        } catch {
-            print("Chrono: failed to save settings: \(error)")
-        }
+        persistSettings()
     }
 
     func quit() {
         stopTicker()
         cancelCelebration()
+        if widgetOriginSaveTask != nil {
+            widgetOriginSaveToken &+= 1
+            widgetOriginSaveTask?.cancel()
+            widgetOriginSaveTask = nil
+            persistSettings()
+        }
+        floatingWidgetController?.hide()
         audioPlayer.stopAll()
         globalHotkeyService.unregister()
         sleepMonitor.stop()
@@ -268,16 +390,27 @@ final class AppState {
     ) {
         snapshot = engine.snapshot()
 
+        let taskSnapshot = TaskManager.activeTaskSnapshot(for: settings.activeTaskID, in: tasks)
+
         if let session = SessionClassifier.record(
             from: from,
             completed: completed,
             elapsedSeconds: elapsedSeconds,
             plannedDurationSeconds: plannedSeconds,
             endedAt: Date(),
-            taskID: settings.activeTaskID,
-            taskTitleSnapshot: nil
+            taskID: taskSnapshot?.id,
+            taskTitleSnapshot: taskSnapshot?.title
         ) {
             appendSession(session)
+        }
+
+        if from == .focus && completed {
+            var updatedTasks = tasks
+            TaskManager.recordCompletedFocus(forActiveTaskID: settings.activeTaskID, in: &updatedTasks)
+            if updatedTasks != tasks {
+                tasks = updatedTasks
+                persistTasks()
+            }
         }
 
         if completed {
@@ -305,14 +438,16 @@ final class AppState {
     ) {
         cancelCelebration()
 
+        let taskSnapshot = TaskManager.activeTaskSnapshot(for: settings.activeTaskID, in: tasks)
+
         if let session = SessionClassifier.record(
             from: phase,
             completed: false,
             elapsedSeconds: elapsedSeconds,
             plannedDurationSeconds: plannedSeconds,
             endedAt: Date(),
-            taskID: settings.activeTaskID,
-            taskTitleSnapshot: nil
+            taskID: taskSnapshot?.id,
+            taskTitleSnapshot: taskSnapshot?.title
         ) {
             appendSession(session)
         }
@@ -327,6 +462,37 @@ final class AppState {
             try JSONPersistence.save(sessions, to: sessionsURL)
         } catch {
             print("Chrono: failed to save sessions: \(error)")
+        }
+    }
+
+    private func persistSettings() {
+        do {
+            try JSONPersistence.save(settings, to: settingsURL)
+        } catch {
+            print("Chrono: failed to save settings: \(error)")
+        }
+    }
+
+    private func persistTasks() {
+        do {
+            try JSONPersistence.save(tasks, to: tasksURL)
+        } catch {
+            print("Chrono: failed to save tasks: \(error)")
+        }
+    }
+
+    private func scheduleWidgetOriginSave(_ origin: CodablePoint) {
+        settings.floatingWidgetOrigin = origin
+        widgetOriginSaveToken &+= 1
+        let token = widgetOriginSaveToken
+        widgetOriginSaveTask?.cancel()
+        widgetOriginSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self, self.widgetOriginSaveToken == token else {
+                return
+            }
+            self.widgetOriginSaveTask = nil
+            self.persistSettings()
         }
     }
 
