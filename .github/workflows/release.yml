@@ -66,6 +66,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -79,12 +84,33 @@ jobs:
             sha256sum -c SHA256SUMS.txt
           )
 
+      - name: Generate SPDX SBOM
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build-and-test.outputs.version }}
+        run: |
+          SBOM_FILE="Chrono-${VERSION}.spdx.json"
+          gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/sbom" --jq '.sbom' > "dist/release/${SBOM_FILE}"
+          (
+            cd dist/release
+            sha256sum "${SBOM_FILE}" >> SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/release/Chrono-${{ needs.build-and-test.outputs.version }}-macOS-universal.dmg
             dist/release/Chrono-${{ needs.build-and-test.outputs.version }}-macOS-universal.zip
+
+      - name: Attest SPDX SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            dist/release/Chrono-${{ needs.build-and-test.outputs.version }}-macOS-universal.dmg
+            dist/release/Chrono-${{ needs.build-and-test.outputs.version }}-macOS-universal.zip
+          sbom-path: dist/release/Chrono-${{ needs.build-and-test.outputs.version }}.spdx.json
 
       - name: Publish GitHub Release
         env:
@@ -94,6 +120,7 @@ jobs:
         run: |
           DMG="dist/release/Chrono-${VERSION}-macOS-universal.dmg"
           ZIP="dist/release/Chrono-${VERSION}-macOS-universal.zip"
+          SBOM="dist/release/Chrono-${VERSION}.spdx.json"
           SUMS="dist/release/SHA256SUMS.txt"
 
           NOTES_FILE="$(mktemp)"
@@ -118,6 +145,7 @@ jobs:
           ### Packages
           - \`Chrono-${VERSION}-macOS-universal.dmg\` — Open and drag \`Chrono.app\` to \`Applications\`
           - \`Chrono-${VERSION}-macOS-universal.zip\` — Portable archive
+          - \`Chrono-${VERSION}.spdx.json\` — SPDX 2.3 Software Bill of Materials (SBOM)
           - \`SHA256SUMS.txt\` — SHA-256 checksums
 
           ### Verify Download Integrity & Provenance
@@ -125,6 +153,7 @@ jobs:
           shasum -a 256 -c SHA256SUMS.txt
           gh attestation verify Chrono-${VERSION}-macOS-universal.dmg --repo ${GITHUB_REPOSITORY}
           gh attestation verify Chrono-${VERSION}-macOS-universal.zip --repo ${GITHUB_REPOSITORY}
+          gh attestation verify Chrono-${VERSION}-macOS-universal.dmg --repo ${GITHUB_REPOSITORY} --predicate-type https://spdx.dev/Document
           \`\`\`
 
           ### First Launch (Ad-Hoc Signed)
@@ -134,9 +163,9 @@ jobs:
           EOF
 
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${DMG}" "${ZIP}" "${SUMS}" --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release upload "${TAG}" "${DMG}" "${ZIP}" "${SBOM}" "${SUMS}" --repo "${GITHUB_REPOSITORY}" --clobber
           else
-            gh release create "${TAG}" "${DMG}" "${ZIP}" "${SUMS}" \
+            gh release create "${TAG}" "${DMG}" "${ZIP}" "${SBOM}" "${SUMS}" \
               --repo "${GITHUB_REPOSITORY}" \
               --title "Chrono ${TAG}" \
               --notes-file "${NOTES_FILE}" \

@@ -32,3 +32,7 @@ shasum -a 256 -c SHA256SUMS.txt
 gh attestation verify Chrono-<version>-macOS-universal.dmg --repo fabiandariusz/chrono
 gh attestation verify Chrono-<version>-macOS-universal.zip --repo fabiandariusz/chrono
 ```
+
+## Advisory Disclosure Policy
+
+Whenever a shipped release fixes a confirmed security vulnerability affecting users, a corresponding GitHub Security Advisory (GHSA) will be published alongside the patched release. (`v1.0.0` was the initial release with no prior shipped vulnerability fixes.)
