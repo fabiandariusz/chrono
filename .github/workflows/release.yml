@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v1.0.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Resolve version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-${REF_NAME}}"
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Release tag: ${TAG} (version ${VERSION})"
+
+      - name: Print Swift version
+        run: swift --version
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Package universal macOS release
+        env:
+          CHRONO_BUILD_NUMBER: ${{ github.run_number }}
+        run: bash scripts/package-release.sh "${{ steps.meta.outputs.version }}"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: Chrono-${{ steps.meta.outputs.version }}-Release
+          path: dist/release/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          DMG="dist/release/Chrono-${VERSION}-macOS-universal.dmg"
+          ZIP="dist/release/Chrono-${VERSION}-macOS-universal.zip"
+          SUMS="dist/release/SHA256SUMS.txt"
+
+          NOTES_FILE="$(mktemp)"
+          cat > "${NOTES_FILE}" <<EOF
+          ## Chrono ${TAG}
+
+          Native macOS menu bar Pomodoro timer packaged as a **Universal Binary (\`x86_64\` + \`arm64\`)** for both **Intel** and **Apple Silicon** Macs.
+
+          ### Highlights
+          - Full Pomodoro cycle (\`25/5/15\`, \`50/10/20\`, \`90/20/30\`, Custom), \`+5 min\` extend, Skip Phase, optional auto-start, and sleep auto-pause
+          - 5 synthesized tick sounds + 3 completion chimes with independent volume controls and live preview
+          - 4 animated vector mascots (Cat, Sprout, Owl, Tomato) with progress tracking and monochrome menu bar icon
+          - Optional collapsible Tasks drawer with Pomodoro estimates, *Estimate met* badge, overrun tracking (\`5/4\`), and preserved title snapshots
+          - Local session history, daily goal progress, streaks, and 7-day chart
+          - Detachable always-on-top floating mini-widget across all Spaces
+          - Native notifications, Carbon global hotkey (\`⌃⌥Space\`, no Accessibility permissions required), and Launch at Login
+
+          ### Compatibility
+          - **macOS 14.0 (Sonoma)** and later, including **macOS 15 (Sequoia)** and **macOS 26 (Tahoe)**
+          - **Intel (\`x86_64\`)** and **Apple Silicon (\`arm64\`)**
+
+          ### Packages
+          - \`Chrono-${VERSION}-macOS-universal.dmg\` — Open and drag \`Chrono.app\` to \`Applications\`
+          - \`Chrono-${VERSION}-macOS-universal.zip\` — Portable archive
+          - \`SHA256SUMS.txt\` — SHA-256 checksums
+
+          ### First Launch (Ad-Hoc Signed)
+          Move \`Chrono.app\` to \`/Applications\`, then either:
+          1. Run \`xattr -dr com.apple.quarantine /Applications/Chrono.app\` in Terminal and open normally, **or**
+          2. Double-click \`Chrono.app\` once, then click **Open Anyway** in **System Settings → Privacy & Security**.
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${DMG}" "${ZIP}" "${SUMS}" --clobber
+          else
+            gh release create "${TAG}" "${DMG}" "${ZIP}" "${SUMS}" \
+              --title "Chrono ${TAG}" \
+              --notes-file "${NOTES_FILE}" \
+              --verify-tag
+          fi
+          rm -f "${NOTES_FILE}"
