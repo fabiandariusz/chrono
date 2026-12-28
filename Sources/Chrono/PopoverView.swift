@@ -57,17 +57,31 @@ struct PopoverView: View {
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
         }
-        .frame(width: 330, height: 490)
+        .frame(width: 330, height: 540)
         .background(.ultraThinMaterial)
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .center, spacing: 8) {
             Text("Chrono")
                 .font(.system(.headline, design: .rounded))
                 .foregroundStyle(.primary)
 
             Spacer()
+
+            Button {
+                appState.toggleFloatingWidget()
+            } label: {
+                Image(systemName: "pip.enter")
+                    .font(.system(.body, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Toggle floating mini-widget")
+            .accessibilityLabel("Toggle floating mini-widget")
+            .accessibilityHint("Shows or hides the always-on-top mini timer")
 
             Text(snapshot.phase.displayName)
                 .font(.system(.caption, design: .rounded).weight(.semibold))
