@@ -4,6 +4,14 @@ A lightweight, native macOS menu bar Pomodoro timer built with Swift, SwiftUI, A
 
 ---
 
+## Screenshots
+
+| Timer & Tasks | History & Streaks | Presets & Mascots | Audio & Behavior |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/timer.jpg" alt="Chrono Timer and Tasks tab" width="210" /> | <img src="docs/screenshots/history.jpg" alt="Chrono History and Streaks tab" width="210" /> | <img src="docs/screenshots/settings-mascots.jpg" alt="Chrono Presets, Durations, and Mascot selector" width="210" /> | <img src="docs/screenshots/settings-audio.jpg" alt="Chrono Audio and Behavior settings" width="210" /> |
+
+---
+
 ## Features
 
 - **Full Pomodoro Cycle**: Configurable Focus (`1–180 min`), Short Break (`1–60 min`), Long Break (`1–90 min`), and sessions per cycle (`1–12`). Includes quick presets (**Classic** `25/5/15`, **Deep Work** `50/10/20`, **Ultradian** `90/20/30`, and **Custom**), `+5 min` extend (running or paused), Skip Phase, and optional auto-start toggles (off by default).
